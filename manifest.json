@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Letterboxd Enhanced",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "Enhance Letterboxd with external ratings (IMDb, MAL, Rotten Tomatoes), poster overlay, and improved layout.",
   "permissions": [
     "storage",

@@ -86,6 +86,8 @@
       return encodeURIComponent(cleanQuery(q).toLowerCase()).replace(/%20/g, "+").replace(/%3A/gi, ":").replace(/%28/g, "(").replace(/%29/g, ")");
     }
 
+    const HEADER_SEARCH_SELECTOR = 'input#search-q[name="q"]';
+
     function textLikeSearchInput(input) {
       if (!input || input.nodeType !== 1) return false;
       if (input.tagName !== "INPUT") return false;
@@ -106,13 +108,39 @@
 
     function isHeaderSearchInput(input) {
       if (!textLikeSearchInput(input) || !isVisibleSearchInput(input)) return false;
-      const idClassName = `${input.id || ""} ${input.className || ""} ${input.name || ""} ${input.placeholder || ""}`.toLowerCase();
+
+      // Restrict the enhanced search to Letterboxd's original header search input only.
+      // The list editor's "Add a film" field is also an autocomplete text input,
+      // but it has a generated id, class "ac_input", and aria-label "Add a film".
+      // It must be left entirely to Letterboxd's native autocomplete.
+      if (!input.matches?.(HEADER_SEARCH_SELECTOR)) return false;
+      if ((input.getAttribute("aria-label") || "").toLowerCase().includes("add a film")) return false;
+      if (input.classList.contains("ac_input")) return false;
+
       const form = input.closest("form");
-      const formText = form ? `${form.id || ""} ${form.className || ""} ${form.getAttribute("action") || ""}`.toLowerCase() : "";
-      const wrapper = input.closest('header, .site-header, #header, .nav, .navbar, .main-nav, .search, .search-form, .searchform, .js-search, .search-box, .search-wrapper, [class*="search" i], [id*="search" i]');
-      const looksSearchy = /search|search-q|q\b|query/.test(idClassName) || /search/.test(formText) || !!wrapper;
-      const nearTop = input.getBoundingClientRect().top < 150;
-      return looksSearchy && nearTop;
+      const inHeader = !!input.closest('header, .site-header, #header, .nav, .navbar, .main-nav');
+      const looksLikeLetterboxdSearch = !!form && (input.name === "q" || /search/.test(`${form.id || ""} ${form.className || ""} ${form.getAttribute("action") || ""}`.toLowerCase()));
+      return inHeader || looksLikeLetterboxdSearch;
+    }
+
+    function clearEnhancedSearchStateFrom(input) {
+      if (!input || input.nodeType !== 1) return;
+      try {
+        input.classList.remove("lbe-advanced-search-input", "lbe-search-input-active");
+        delete input.dataset.lbeSearchSuggestBound;
+        delete input.dataset.lbeSearchActive;
+        if (input.getAttribute("aria-label")?.toLowerCase?.().includes("add a film")) {
+          input.removeAttribute("aria-autocomplete");
+        }
+      } catch (e) {}
+    }
+
+    function cleanupNonHeaderSearchInputs() {
+      try {
+        document.querySelectorAll('[data-lbe-search-suggest-bound], [data-lbe-search-active], .lbe-search-input-active, .lbe-advanced-search-input').forEach(el => {
+          if (!isHeaderSearchInput(el)) clearEnhancedSearchStateFrom(el);
+        });
+      } catch (e) {}
     }
 
     function getCategory() {
@@ -232,20 +260,20 @@
     }
 
     function hideNativeSuggestionOverlays(input) {
+      if (!isHeaderSearchInput(input)) return;
       try {
         const selectors = [
           ".ui-autocomplete", ".ui-menu", ".ac_results", ".autocomplete", ".autocomplete-results", ".autocomplete-suggestions",
-          ".search-autocomplete", ".search-results", ".search-result", ".quick-search", ".quick-search-results", ".live-search-results",
-          ".js-search-results", ".search-menu", ".search-panel", ".suggestions", ".results"
+          ".search-autocomplete", ".quick-search", ".quick-search-results", ".live-search-results",
+          ".js-search-results", ".search-menu", ".search-panel"
         ].join(",");
         const ir = input?.getBoundingClientRect?.();
+        if (!ir) return;
         document.querySelectorAll(`${selectors}, [class*="autocomplete" i], [id*="autocomplete" i]`).forEach(el => {
           if (!el || el.id === "lbe-search-suggestions" || el.closest?.("#lbe-search-suggestions")) return;
           const r = el.getBoundingClientRect?.();
-          const nearInput = ir && r && r.width && r.height && Math.abs((r.top || 0) - (ir.bottom || 0)) < 140 && Math.abs((r.left || 0) - (ir.left || 0)) < 360;
-          const classText = `${el.id || ""} ${el.className || ""}`.toLowerCase();
-          const searchy = /autocomplete|suggest|result|quick-search|search-menu|search-panel/.test(classText);
-          if (nearInput || searchy) {
+          const nearHeaderInput = r && r.width && r.height && Math.abs((r.top || 0) - (ir.bottom || 0)) < 140 && Math.abs((r.left || 0) - (ir.left || 0)) < 360;
+          if (nearHeaderInput) {
             el.classList.add("lbe-native-search-suggestions-hidden");
             el.setAttribute("aria-hidden", "true");
           }
@@ -254,7 +282,7 @@
     }
 
     function suppressNativeSuggestions(input) {
-      if (!enhancedSearchEnabled) return;
+      if (!enhancedSearchEnabled || !isHeaderSearchInput(input)) return;
       try {
         input.setAttribute("autocomplete", "off");
         input.setAttribute("aria-autocomplete", "none");
@@ -272,7 +300,13 @@
 
     function hidePanel() {
       if (panel) panel.hidden = true;
-      try { document.body.classList.remove("lbe-search-suggestions-open"); } catch (e) {}
+      try {
+        document.body.classList.remove("lbe-search-suggestions-open");
+        document.querySelectorAll(".lbe-native-search-suggestions-hidden").forEach(el => {
+          el.classList.remove("lbe-native-search-suggestions-hidden");
+          el.removeAttribute("aria-hidden");
+        });
+      } catch (e) {}
     }
     function renderLoading(input) {
       positionPanel(input);
@@ -353,7 +387,7 @@
     }
 
     function updateForInput(input, immediate = false) {
-      if (!input) return;
+      if (!input || !isHeaderSearchInput(input)) { hidePanel(); return; }
       if (!enhancedSearchEnabled) { hidePanel(); return; }
       clearTimeout(timer);
       const run = () => shouldShowMovieSuggestions() ? fetchSuggestions(input) : renderHelper(input);
@@ -407,7 +441,7 @@
     document.addEventListener("submit", e => {
       if (!enhancedSearchEnabled) return;
       const form = e.target;
-      const input = form?.querySelector?.("input.lbe-search-input-active, input[type='search'], input[name='q'], input[name='search']");
+      const input = form?.querySelector?.(HEADER_SEARCH_SELECTOR);
       if (!input || !isHeaderSearchInput(input)) return;
       const typed = input.value.trim();
       if (!typed) return;
@@ -418,13 +452,22 @@
       if (!extensionAlive()) return;
       document.querySelectorAll("select.lbe-advanced-search-select").forEach(el => el.remove());
       document.querySelectorAll(".lbe-advanced-search-form").forEach(el => el.classList.remove("lbe-advanced-search-form"));
-      document.querySelectorAll('input[type="search"], input[type="text"], input[name="q"], input[name="search"], input[id*="search" i], input[class*="search" i]').forEach(bindInput);
-      if (document.body.classList.contains("lbe-search-suggestions-open")) hideNativeSuggestionOverlays(activeInput);
+      cleanupNonHeaderSearchInputs();
+      document.querySelectorAll(HEADER_SEARCH_SELECTOR).forEach(bindInput);
+      if (document.body.classList.contains("lbe-search-suggestions-open") && isHeaderSearchInput(activeInput)) hideNativeSuggestionOverlays(activeInput);
     }
 
     document.addEventListener("focusin", e => {
       if (!enhancedSearchEnabled || !textLikeSearchInput(e.target)) return;
-      if (isHeaderSearchInput(e.target)) { bindInput(e.target); activeInput = e.target; suppressNativeSuggestions(e.target); updateForInput(e.target, true); }
+      if (isHeaderSearchInput(e.target)) {
+        bindInput(e.target);
+        activeInput = e.target;
+        suppressNativeSuggestions(e.target);
+        updateForInput(e.target, true);
+      } else {
+        if (activeInput !== e.target) hidePanel();
+        clearEnhancedSearchStateFrom(e.target);
+      }
     }, true);
     document.addEventListener("click", e => { if (!panel || e.target === activeInput || panel.contains(e.target)) return; panel.hidden = true; });
     window.addEventListener("resize", () => activeInput && !panel?.hidden && positionPanel(activeInput));

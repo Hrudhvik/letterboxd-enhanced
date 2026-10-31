@@ -1602,9 +1602,6 @@
 .lbe-search-native-hidden .results,
 .lbe-search-native-hidden [class*="autocomplete" i],
 .lbe-search-native-hidden [id*="autocomplete" i],
-body.lbe-search-suggestions-open .ui-autocomplete,
-body.lbe-search-suggestions-open .ui-menu,
-body.lbe-search-suggestions-open .ac_results,
 body.lbe-search-suggestions-open .lbe-native-search-suggestions-hidden {
   display: none !important;
   visibility: hidden !important;
